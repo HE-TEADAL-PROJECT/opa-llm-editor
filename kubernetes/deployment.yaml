@@ -1,0 +1,233 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pocketbase
+  labels:
+    app: pocketbase
+    version: v1
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pocketbase
+      version: v1
+  template:
+    metadata:
+      labels:
+        app: pocketbase
+        version: v1
+    spec:
+      containers:
+      - name: pocketbase
+        image: ghcr.io/muchobien/pocketbase:latest
+        resources:
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+          requests:
+            cpu: "250m"
+            memory: "256Mi"
+        ports:
+          - containerPort: 8090
+            name: http
+        volumeMounts:
+          - name: pb-data
+            mountPath: /pb_data
+          - name: pb-public
+            mountPath: /pb_public
+          - name: pb-hooks
+            mountPath: /pb_hooks
+      volumes:
+        - name: pb-data
+          persistentVolumeClaim:
+            claimName: pocketbase-data
+        - name: pb-public
+          persistentVolumeClaim:
+            claimName: pocketbase-public
+        - name: pb-hooks
+          persistentVolumeClaim:
+            claimName: pocketbase-hooks
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pocketbase
+  labels:
+    app: pocketbase
+spec:
+  selector:
+    app: pocketbase
+  ports:
+    - name: http
+      port: 8090
+      targetPort: 8090
+  type: ClusterIP
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pocketbase-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pocketbase-public
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pocketbase-hooks
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: policies-api
+  labels:
+    app: policies-api
+    version: v1
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: policies-api
+      version: v1
+  template:
+    metadata:
+      labels:
+        app: policies-api
+        version: v1
+    spec:
+      containers:
+      - name: policies-api
+        image: cerfoglg/opa-policy-editor:latest
+        resources:
+          limits:
+            cpu: "300m"
+            memory: "384Mi"
+          requests:
+            cpu: "150m"
+            memory: "192Mi"
+        ports:
+        - containerPort: 5173
+          name: http
+        env:
+        - name: POCKETBASE_FRONTEND_URL
+          value: "http://0.0.0.0:8090"
+        - name: POCKETBASE_BACKEND_URL
+          value: "http://pocketbase:8090"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: policies-api
+  labels:
+    app: policies-api
+spec:
+  selector:
+    app: policies-api
+  ports:
+    - name: http
+      port: 5173
+      targetPort: 5173
+  type: ClusterIP
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: Gateway
+metadata:
+  name: app-gateway
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - "*"
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: VirtualService
+metadata:
+  name: pocketbase
+spec:
+  hosts:
+    - "*"
+  gateways:
+    - app-gateway
+  http:
+    - match:
+        - uri:
+            prefix: "/pb/"
+        - uri:
+            prefix: "/_/"
+        - uri:
+            prefix: "/api/"
+      route:
+        - destination:
+            host: pocketbase
+            port:
+              number: 8090
+            subset: v1
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: VirtualService
+metadata:
+  name: policies-api
+spec:
+  hosts:
+    - "*"
+  gateways:
+    - app-gateway
+  http:
+    - match:
+        - uri:
+            prefix: "/policies/"
+      rewrite:
+        uri: "/"
+      route:
+        - destination:
+            host: policies-api
+            port:
+              number: 5173
+            subset: v1
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: DestinationRule
+metadata:
+  name: pocketbase
+spec:
+  host: pocketbase
+  subsets:
+    - name: v1
+      labels:
+        version: v1
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: DestinationRule
+metadata:
+  name: policies-api
+spec:
+  host: policies-api
+  subsets:
+    - name: v1
+      labels:
+        version: v1
