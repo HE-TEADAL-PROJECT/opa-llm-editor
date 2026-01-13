@@ -1,0 +1,31 @@
+version: "3.7"
+
+services:
+  pocketbase:
+    image: ghcr.io/muchobien/pocketbase:latest
+    container_name: pocketbase
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    # volumes:
+    #   - ./pocketbase/data:/pb_data
+    #   - ./pocketbase/public:/pb_public
+    #   - ./pocketbase/hooks:/pb_hooks
+    networks:
+      - policies-api
+
+  policies-api:
+    build: .
+    image: policies-api
+    container_name: policies-api
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    networks:
+      - policies-api
+    environment:
+      - POCKETBASE_FRONTEND_URL=http://0.0.0.0:8090
+      - POCKETBASE_BACKEND_URL=http://pocketbase:8090
+
+networks:
+  policies-api:
